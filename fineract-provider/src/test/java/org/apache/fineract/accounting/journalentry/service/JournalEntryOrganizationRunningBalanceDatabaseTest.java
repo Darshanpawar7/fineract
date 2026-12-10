@@ -111,8 +111,9 @@ class JournalEntryOrganizationRunningBalanceDatabaseTest extends QuerydslDatabas
                 .set(accGlJournalEntry.officeId, HEAD_OFFICE).set(accGlJournalEntry.currencyCode, "USD")
                 .set(accGlJournalEntry.transactionId, "RB-" + id).set(accGlJournalEntry.entryDate, Date.valueOf(entryDate))
                 .set(accGlJournalEntry.submittedOnDate, Date.valueOf(entryDate)).set(accGlJournalEntry.typeEnum, 2)
-                .set(accGlJournalEntry.amount, BigDecimal.TEN).set(accGlJournalEntry.organizationRunningBalance, balance(organizationRunningBalance))
-                .set(accGlJournalEntry.createdBy, 1L).set(accGlJournalEntry.lastModifiedBy, 1L).set(accGlJournalEntry.createdOnUtc, now)
+                .set(accGlJournalEntry.amount, BigDecimal.TEN)
+                .set(accGlJournalEntry.organizationRunningBalance, balance(organizationRunningBalance)).set(accGlJournalEntry.createdBy, 1L)
+                .set(accGlJournalEntry.lastModifiedBy, 1L).set(accGlJournalEntry.createdOnUtc, now)
                 .set(accGlJournalEntry.lastModifiedOnUtc, now).execute();
     }
 }
