@@ -33,10 +33,10 @@ import org.apache.fineract.commands.data.AuditSearchData;
 import org.apache.fineract.commands.exception.CommandNotFoundException;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.core.service.database.DatabaseSpecificSQLGenerator;
 import org.apache.fineract.infrastructure.core.service.database.DatabaseTypeResolver;
 import org.apache.fineract.infrastructure.core.service.database.RoutingDataSource;
-import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.test.querydsl.QuerydslDatabaseTest;
 import org.apache.fineract.useradministration.domain.AppUser;
@@ -92,8 +92,8 @@ class AuditReadPlatformServiceDatabaseTest extends QuerydslDatabaseTest {
                 final PlatformSecurityContext context) {
             final AppUserReadPlatformService appUserReadPlatformService = mock(AppUserReadPlatformService.class);
             when(appUserReadPlatformService.retrieveSearchTemplate()).thenReturn(List.of());
-            final boolean isPostgreSQL = Boolean.TRUE.equals(jdbcTemplate
-                    .execute((ConnectionCallback<Boolean>) connection -> "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())));
+            final boolean isPostgreSQL = Boolean.TRUE.equals(jdbcTemplate.execute(
+                    (ConnectionCallback<Boolean>) connection -> "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())));
             final DatabaseTypeResolver databaseTypeResolver = mock(DatabaseTypeResolver.class);
             when(databaseTypeResolver.isPostgreSQL()).thenReturn(isPostgreSQL);
             when(databaseTypeResolver.isMySQL()).thenReturn(!isPostgreSQL);
@@ -176,8 +176,9 @@ class AuditReadPlatformServiceDatabaseTest extends QuerydslDatabaseTest {
 
             final List<String> expected = nativeActionNames(
                     NATIVE_ACTION_NAMES_SQL + NATIVE_LIMITED_CHECKER_JOINS + NATIVE_WHERE + NATIVE_CHECKER_CODE + NATIVE_ORDER);
-            assertThat(expected).contains((String) checkerPermissions.get(0).get("action_name"),
-                    (String) checkerPermissions.get(1).get("action_name")).doesNotContain("CREATE");
+            assertThat(expected)
+                    .contains((String) checkerPermissions.get(0).get("action_name"), (String) checkerPermissions.get(1).get("action_name"))
+                    .doesNotContain("CREATE");
             assertEquals(expected, template.actionNames());
         } finally {
             jdbcTemplate.update("delete from m_appuser_role where role_id = ?", CHECKER_ROLE_ID);

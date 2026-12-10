@@ -718,8 +718,8 @@ public class AuditReadPlatformServiceImpl implements AuditReadPlatformService {
     }
 
     /**
-     * The distinct action names of the permissions the search template offers: CREATE, DELETE and UPDATE first, then the
-     * others by name.
+     * The distinct action names of the permissions the search template offers: CREATE, DELETE and UPDATE first, then
+     * the others by name.
      */
     private List<String> retrieveActionNames(final String useType, final AppUser currentUser) {
         final QMPermission p = new QMPermission("p");
@@ -747,7 +747,8 @@ public class AuditReadPlatformServiceImpl implements AuditReadPlatformService {
         }
         query.where(p.actionName.isNotNull(), p.actionName.ne("READ"));
         if (isLimitedChecker) {
-            query.where(p.code.like("%\\_CHECKER", '\\'));
+            // '!' as the escape character: MySQL and MariaDB read escape '\' as an escaped quote
+            query.where(p.code.like("%!_CHECKER", '!'));
         }
     }
 
