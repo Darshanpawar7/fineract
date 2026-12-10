@@ -7,24 +7,33 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
     strategy:
       fail-fast: false
       matrix:
         db: [postgresql, mysql, mariadb]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: temurin
           java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Tests
         run: |
           set +e
           ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "*JournalEntryRunningBalanceUpdateServiceImplTest" --tests "*JournalEntryOrganizationRunningBalanceDatabaseTest" -PtestDatabaseEngine=${{ matrix.db }} -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk > gradle.log 2>&1
           code=$?
           grep -E "error:|warning: \[|FAILED|BUILD" gradle.log | head -40
+          if [ $code -ne 0 ]; then echo "== gradle.log tail"; tail -80 gradle.log; fi
           echo "== results"
+          shopt -s nullglob
           for f in fineract-provider/build/test-results/test/TEST-*.xml; do echo "## $f"; python3 -c "import sys,re,html; t=open(sys.argv[1]).read(); [print(m.group(0)[:300]) for m in re.finditer(r'<testcase [^>]*>', t)]; [print('FAIL:', html.unescape(m.group(1))[:3000]) for m in re.finditer(r'<failure message=\"([^\"]*)\"', t)]" "$f"; done
           echo "== qclass"
-          q=$(find . -name QAccGlJournalEntry.java | head -1); grep -n "public final" "$q"
+          q=$(find . -name QAccGlJournalEntry.java | head -1); [ -n "$q" ] && grep -n "public final" "$q"
           exit $code
