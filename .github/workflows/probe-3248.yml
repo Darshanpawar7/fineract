@@ -1,0 +1,30 @@
+name: probe-3248
+on:
+  push:
+    branches: [ci-probe-3248]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Tests
+        run: |
+          set +e
+          ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "*JournalEntryRunningBalanceUpdateServiceImplTest" --tests "*JournalEntryOrganizationRunningBalanceDatabaseTest" -PtestDatabaseEngine=${{ matrix.db }} -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk > gradle.log 2>&1
+          code=$?
+          grep -E "error:|warning: \[|FAILED|BUILD" gradle.log | head -40
+          echo "== results"
+          for f in fineract-provider/build/test-results/test/TEST-*.xml; do echo "## $f"; python3 -c "import sys,re,html; t=open(sys.argv[1]).read(); [print(m.group(0)[:300]) for m in re.finditer(r'<testcase [^>]*>', t)]; [print('FAIL:', html.unescape(m.group(1))[:3000]) for m in re.finditer(r'<failure message=\"([^\"]*)\"', t)]" "$f"; done
+          echo "== qclass"
+          q=$(find . -name QAccGlJournalEntry.java | head -1); grep -n "public final" "$q"
+          exit $code
