@@ -1,7 +1,7 @@
 name: probe-3264
 on:
   push:
-    branches: [ci-probe-3264]
+    branches: [ci-probe-3264b]
 permissions:
   contents: read
 jobs:
