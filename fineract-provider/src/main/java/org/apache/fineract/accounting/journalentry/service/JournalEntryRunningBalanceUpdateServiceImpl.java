@@ -109,30 +109,7 @@ public class JournalEntryRunningBalanceUpdateServiceImpl implements JournalEntry
 
     private void updateOrganizationRunningBalance(LocalDate entityDate) {
         Map<Long, BigDecimal> runningBalanceMap = retrieveOrganizationRunningBalances(entityDate);
-        Map<Long, Map<Long, BigDecimal>> officesRunningBalance = new HashMap<>();
-
-        final String offlineRunningBalanceQuery = "select je.office_running_balance as runningBalance,je.account_id as accountId,je.office_id as officeId "
-                + "from acc_gl_journal_entry je "
-                + "inner join (select max(id) as id from acc_gl_journal_entry where entry_date < ? group by office_id,account_id,entry_date) je2 ON je2.id = je.id "
-                + "inner join (select max(entry_date) as date from acc_gl_journal_entry where entry_date < ? group by office_id,account_id) je3 ON je.entry_date = je3.date "
-                + "group by je.id order by je.entry_date DESC " + sqlGenerator.limit(10000, 0);
-
-        List<Map<String, Object>> officesRunningBalanceList = jdbcTemplate.queryForList(offlineRunningBalanceQuery, // NOSONAR
-                entityDate, entityDate);
-        for (Map<String, Object> entries : officesRunningBalanceList) {
-            Long accountId = Long.parseLong(entries.get("accountId").toString());
-            Long officeId = Long.parseLong(entries.get("officeId").toString());
-            Map<Long, BigDecimal> runningBalance;
-            if (officesRunningBalance.containsKey(officeId)) {
-                runningBalance = officesRunningBalance.get(officeId);
-            } else {
-                runningBalance = new HashMap<>();
-                officesRunningBalance.put(officeId, runningBalance);
-            }
-            if (!runningBalance.containsKey(accountId)) {
-                runningBalance.put(accountId, (BigDecimal) entries.get("runningBalance"));
-            }
-        }
+        Map<Long, Map<Long, BigDecimal>> officesRunningBalance = retrieveOfficeRunningBalances(entityDate);
 
         List<JournalEntryData> entryDataList = jdbcTemplate.query(entryMapper.organizationRunningBalanceSchema(), entryMapper, entityDate);
         if (entryDataList.size() > 0) {
@@ -198,6 +175,40 @@ public class JournalEntryRunningBalanceUpdateServiceImpl implements JournalEntry
             }
         }
         return runningBalanceMap;
+    }
+
+    /**
+     * Returns, per office and GL account, the office running balance of the latest journal entry (highest id on its
+     * latest entry date) before {@code entityDate}.
+     */
+    Map<Long, Map<Long, BigDecimal>> retrieveOfficeRunningBalances(final LocalDate entityDate) {
+        final Map<Long, Map<Long, BigDecimal>> officesRunningBalance = new HashMap<>();
+        if (entityDate == null) {
+            return officesRunningBalance; // entry_date < NULL matches no entry
+        }
+        final Date beforeDate = Date.valueOf(entityDate);
+        final QAccGlJournalEntry je = new QAccGlJournalEntry("je");
+        final QAccGlJournalEntry dailyEntry = new QAccGlJournalEntry("daily_entry");
+        final QAccGlJournalEntry datedEntry = new QAccGlJournalEntry("dated_entry");
+        final PathBuilder<Object> je2 = new PathBuilder<>(Object.class, "je2");
+        final PathBuilder<Object> je3 = new PathBuilder<>(Object.class, "je3");
+        final List<Tuple> entries = this.queryFactory.select(je.officeRunningBalance, je.accountId, je.officeId).from(je)
+                .innerJoin(SQLExpressions.select(dailyEntry.id.max().as("id")).from(dailyEntry).where(dailyEntry.entryDate.lt(beforeDate))
+                        .groupBy(dailyEntry.officeId, dailyEntry.accountId, dailyEntry.entryDate), je2)
+                .on(je2.getNumber("id", Long.class).eq(je.id))
+                .innerJoin(SQLExpressions.select(datedEntry.entryDate.max().as("latest_date")).from(datedEntry)
+                        .where(datedEntry.entryDate.lt(beforeDate)).groupBy(datedEntry.officeId, datedEntry.accountId), je3)
+                .on(je.entryDate.eq(je3.getDate("latest_date", Date.class))).groupBy(je.id).orderBy(je.entryDate.desc()).limit(10000)
+                .fetch();
+        for (Tuple entry : entries) {
+            Long accountId = entry.get(je.accountId);
+            Long officeId = entry.get(je.officeId);
+            Map<Long, BigDecimal> runningBalance = officesRunningBalance.computeIfAbsent(officeId, key -> new HashMap<>());
+            if (!runningBalance.containsKey(accountId)) {
+                runningBalance.put(accountId, entry.get(je.officeRunningBalance));
+            }
+        }
+        return officesRunningBalance;
     }
 
     private void updateRunningBalance(Long officeId, LocalDate entityDate) {

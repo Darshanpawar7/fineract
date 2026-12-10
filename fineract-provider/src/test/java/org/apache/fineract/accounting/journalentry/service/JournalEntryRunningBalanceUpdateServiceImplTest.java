@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -76,6 +77,23 @@ class JournalEntryRunningBalanceUpdateServiceImplTest {
             order by je.entry_date desc
             limit ?""";
 
+    private static final String EXPECTED_OFFICE_RUNNING_BALANCE_SQL = """
+            select je.office_running_balance, je.account_id, je.office_id
+            from acc_gl_journal_entry je
+            inner join (select max(daily_entry.id) as id
+            from acc_gl_journal_entry daily_entry
+            where daily_entry.entry_date < ?
+            group by daily_entry.office_id, daily_entry.account_id, daily_entry.entry_date) as je2
+            on je2.id = je.id
+            inner join (select max(dated_entry.entry_date) as latest_date
+            from acc_gl_journal_entry dated_entry
+            where dated_entry.entry_date < ?
+            group by dated_entry.office_id, dated_entry.account_id) as je3
+            on je.entry_date = je3.latest_date
+            group by je.id
+            order by je.entry_date desc
+            limit ?""";
+
     private final Connection connection = mock(Connection.class);
     private final PreparedStatement statement = mock(PreparedStatement.class);
     private final ResultSet resultSet = mock(ResultSet.class);
@@ -100,7 +118,7 @@ class JournalEntryRunningBalanceUpdateServiceImplTest {
         service.updateRunningBalance();
 
         assertEquals(List.of(EXPECTED_SQL), executedSql);
-        verify(jdbcTemplate).queryForList(anyString(), (Object) isNull(), (Object) isNull());
+        verify(jdbcTemplate, never()).queryForList(anyString(), (Object) isNull(), (Object) isNull());
         verify(jdbcTemplate).query(anyString(), any(RowMapper.class), (Object) isNull());
     }
 
@@ -110,11 +128,11 @@ class JournalEntryRunningBalanceUpdateServiceImplTest {
 
         service.updateRunningBalance();
 
-        assertEquals(List.of(EXPECTED_SQL, EXPECTED_ORGANIZATION_RUNNING_BALANCE_SQL), executedSql);
+        assertEquals(List.of(EXPECTED_SQL, EXPECTED_ORGANIZATION_RUNNING_BALANCE_SQL, EXPECTED_OFFICE_RUNNING_BALANCE_SQL), executedSql);
         verify(statement).setBoolean(1, false);
-        verify(statement, times(2)).setDate(anyInt(), eq(Date.valueOf(entryDate)));
-        verify(statement).setLong(anyInt(), eq(10000L));
-        verify(jdbcTemplate).queryForList(anyString(), eq(entryDate), eq(entryDate));
+        verify(statement, times(4)).setDate(anyInt(), eq(Date.valueOf(entryDate)));
+        verify(statement, times(2)).setLong(anyInt(), eq(10000L));
+        verify(jdbcTemplate, never()).queryForList(anyString(), eq(entryDate), eq(entryDate));
         verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq(entryDate));
     }
 

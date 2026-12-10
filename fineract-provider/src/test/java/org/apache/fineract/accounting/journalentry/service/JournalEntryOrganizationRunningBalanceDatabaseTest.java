@@ -20,6 +20,7 @@ package org.apache.fineract.accounting.journalentry.service;
 
 import static org.apache.fineract.query.QAccGlAccount.accGlAccount;
 import static org.apache.fineract.query.QAccGlJournalEntry.accGlJournalEntry;
+import static org.apache.fineract.query.QMOffice.mOffice;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.querydsl.sql.SQLQueryFactory;
@@ -38,8 +39,8 @@ import org.springframework.test.context.TestConstructor.AutowireMode;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Runs the organization running balance query of {@link JournalEntryRunningBalanceUpdateServiceImpl} against a real
- * database. Every test rolls back its fixtures.
+ * Runs the organization and office running balance queries of {@link JournalEntryRunningBalanceUpdateServiceImpl}
+ * against a real database. Every test rolls back its fixtures.
  */
 @Transactional
 @RequiredArgsConstructor
@@ -50,6 +51,7 @@ class JournalEntryOrganizationRunningBalanceDatabaseTest extends QuerydslDatabas
     private static final long LOAN_ACCOUNT = 990_102L;
     private static final long LATER_ACCOUNT = 990_103L;
     private static final long HEAD_OFFICE = 1L;
+    private static final long BRANCH_OFFICE = 990_301L;
     private static final LocalDate FIRST_DAY = LocalDate.of(2026, 1, 10);
     private static final LocalDate SECOND_DAY = LocalDate.of(2026, 1, 12);
     private static final LocalDate CUTOFF = LocalDate.of(2026, 1, 20);
@@ -65,13 +67,17 @@ class JournalEntryOrganizationRunningBalanceDatabaseTest extends QuerydslDatabas
         insertAccount(CASH_ACCOUNT, "RB-1001");
         insertAccount(LOAN_ACCOUNT, "RB-1002");
         insertAccount(LATER_ACCOUNT, "RB-1003");
+        queryFactory.insert(mOffice).set(mOffice.id, BRANCH_OFFICE).set(mOffice.name, "RB branch")
+                .set(mOffice.openingDate, Date.valueOf(FIRST_DAY)).execute();
 
-        insertEntry(990_201L, CASH_ACCOUNT, FIRST_DAY, "100");
-        insertEntry(990_202L, CASH_ACCOUNT, FIRST_DAY, "150");
-        insertEntry(990_203L, CASH_ACCOUNT, SECOND_DAY, "175");
-        insertEntry(990_204L, CASH_ACCOUNT, CUTOFF, "999");
-        insertEntry(990_205L, LOAN_ACCOUNT, FIRST_DAY, "40");
-        insertEntry(990_206L, LATER_ACCOUNT, CUTOFF, "500");
+        insertEntry(990_201L, HEAD_OFFICE, CASH_ACCOUNT, FIRST_DAY, "100", "100");
+        insertEntry(990_202L, HEAD_OFFICE, CASH_ACCOUNT, FIRST_DAY, "150", "150");
+        insertEntry(990_203L, HEAD_OFFICE, CASH_ACCOUNT, SECOND_DAY, "175", "175");
+        insertEntry(990_204L, HEAD_OFFICE, CASH_ACCOUNT, CUTOFF, "999", "999");
+        insertEntry(990_205L, HEAD_OFFICE, LOAN_ACCOUNT, FIRST_DAY, "40", "40");
+        insertEntry(990_206L, HEAD_OFFICE, LATER_ACCOUNT, CUTOFF, "500", "500");
+        // a lower id than the head office entries of the same day, so the organization balances stay the same
+        insertEntry(990_200L, BRANCH_OFFICE, CASH_ACCOUNT, FIRST_DAY, "90", "30");
     }
 
     @Test
@@ -96,6 +102,28 @@ class JournalEntryOrganizationRunningBalanceDatabaseTest extends QuerydslDatabas
         assertThat(service.retrieveOrganizationRunningBalances(null)).isEmpty();
     }
 
+    @Test
+    void takesTheOfficeBalanceOfEachOfficeAndAccountBeforeTheDate() {
+        assertThat(service.retrieveOfficeRunningBalances(CUTOFF)).isEqualTo(Map.of(HEAD_OFFICE,
+                Map.of(CASH_ACCOUNT, balance("175"), LOAN_ACCOUNT, balance("40")), BRANCH_OFFICE, Map.of(CASH_ACCOUNT, balance("30"))));
+    }
+
+    @Test
+    void takesTheHighestIdOfTheLatestEntryDatePerOffice() {
+        assertThat(service.retrieveOfficeRunningBalances(SECOND_DAY)).isEqualTo(Map.of(HEAD_OFFICE,
+                Map.of(CASH_ACCOUNT, balance("150"), LOAN_ACCOUNT, balance("40")), BRANCH_OFFICE, Map.of(CASH_ACCOUNT, balance("30"))));
+    }
+
+    @Test
+    void returnsNoOfficeBalanceBeforeTheFirstEntry() {
+        assertThat(service.retrieveOfficeRunningBalances(FIRST_DAY)).isEmpty();
+    }
+
+    @Test
+    void returnsNoOfficeBalanceWithoutADate() {
+        assertThat(service.retrieveOfficeRunningBalances(null)).isEmpty();
+    }
+
     private static BigDecimal balance(final String amount) {
         return new BigDecimal(amount).setScale(6);
     }
@@ -105,14 +133,16 @@ class JournalEntryOrganizationRunningBalanceDatabaseTest extends QuerydslDatabas
                 .set(accGlAccount.classificationEnum, 1).execute();
     }
 
-    private void insertEntry(final long id, final long accountId, final LocalDate entryDate, final String organizationRunningBalance) {
+    private void insertEntry(final long id, final long officeId, final long accountId, final LocalDate entryDate,
+            final String organizationRunningBalance, final String officeRunningBalance) {
         final Timestamp now = Timestamp.valueOf(entryDate.atStartOfDay());
         queryFactory.insert(accGlJournalEntry).set(accGlJournalEntry.id, id).set(accGlJournalEntry.accountId, accountId)
-                .set(accGlJournalEntry.officeId, HEAD_OFFICE).set(accGlJournalEntry.currencyCode, "USD")
+                .set(accGlJournalEntry.officeId, officeId).set(accGlJournalEntry.currencyCode, "USD")
                 .set(accGlJournalEntry.transactionId, "RB-" + id).set(accGlJournalEntry.entryDate, Date.valueOf(entryDate))
                 .set(accGlJournalEntry.submittedOnDate, Date.valueOf(entryDate)).set(accGlJournalEntry.typeEnum, 2)
                 .set(accGlJournalEntry.amount, BigDecimal.TEN)
-                .set(accGlJournalEntry.organizationRunningBalance, balance(organizationRunningBalance)).set(accGlJournalEntry.createdBy, 1L)
+                .set(accGlJournalEntry.organizationRunningBalance, balance(organizationRunningBalance))
+                .set(accGlJournalEntry.officeRunningBalance, balance(officeRunningBalance)).set(accGlJournalEntry.createdBy, 1L)
                 .set(accGlJournalEntry.lastModifiedBy, 1L).set(accGlJournalEntry.createdOnUtc, now)
                 .set(accGlJournalEntry.lastModifiedOnUtc, now).execute();
     }
