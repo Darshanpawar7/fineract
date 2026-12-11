@@ -1,0 +1,44 @@
+name: probe-3264d
+on:
+  push:
+    branches: [ci-probe-3264d]
+permissions:
+  contents: read
+jobs:
+  full-provider:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: All fineract-provider tests (PostgreSQL, one JVM with a 6g heap; upstream CI splits them into shards)
+        run: |
+          printf 'gradle.projectsEvaluated { gradle.rootProject.allprojects { tasks.withType(Test).configureEach { maxHeapSize = "6g" } } }\n' > "$RUNNER_TEMP/heap.gradle"
+          ./gradlew --no-daemon --console=plain --init-script "$RUNNER_TEMP/heap.gradle" :fineract-provider:test -PtestDatabaseEngine=postgresql -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: Test counts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          bad = []
+          for p in glob.glob('fineract-provider/build/test-results/test/*.xml'):
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests', 0)); f += int(r.get('failures', 0)); e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+              if int(r.get('failures', 0)) or int(r.get('errors', 0)):
+                  bad.append(r.get('name'))
+          print(f'tests={t} failures={f} errors={e} skipped={s}')
+          for b in bad:
+              print('FAILED CLASS', b)
+          PY
