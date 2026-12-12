@@ -29,7 +29,10 @@ jobs:
           docker compose -f "$COMPOSE" up -d --quiet-pull
           curl -sf -k --retry 60 --retry-all-errors --retry-delay 10 --connect-timeout 10 https://localhost:8443/fineract-provider/actuator/health
       - name: Probe
-        run: python3 pg-probe/recon.py out
+        run: |
+          python3 pg-probe/seed.py out | tee seed.txt
+          python3 pg-probe/sweep.py out | tee sweep.txt
+          cp seed.txt sweep.txt out/
       - name: Collect
         if: always()
         run: |

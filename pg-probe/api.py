@@ -39,7 +39,7 @@ class Api:
 
     def call(self, method, path, query=None, body=None, tag="", timeout=120):
         """Returns (status, parsed JSON or text) and writes one line to the call log."""
-        url = PREFIX + path
+        url = PREFIX[:-3] + path[3:] if path.startswith("/../") else PREFIX + path  # "/../v2/..." means the v2 API
         if query:
             url += "?" + urllib.parse.urlencode(query)
         start = time.time()
