@@ -11,7 +11,7 @@ import time
 from api import Api
 
 OUT = sys.argv[1]
-PARTS = set(sys.argv[2].split(",")) if len(sys.argv) > 2 else {"get", "search", "reports", "jobs"}
+PARTS = set(sys.argv[2].split(",")) if len(sys.argv) > 2 else {"get", "search", "reports", "campaigns", "jobs"}
 api = Api(os.path.join(OUT, "calls.jsonl"))
 answers = gzip.open(os.path.join(OUT, "answers.jsonl.gz"), "wt", encoding="utf-8")
 known = json.load(open(os.path.join(OUT, "ids.json"), encoding="utf-8"))
@@ -343,6 +343,63 @@ if "reports" in PARTS:
         for q in ({}, {"R_officeId": "1"}, {"R_officeId": "1", "R_loanOfficerId": I["staff"], "R_currencyId": "USD", "R_clientId": I["client"], "R_loanId": I["loan"]}):
             call("GET", "/runreports/%s" % p["parameterName"], dict(q, parameterType="true"), tag="report parameter")
     print("with reports:", len(api.calls))
+
+if "campaigns" in PARTS:
+    # One text-message campaign per campaign report: how many messages does each database create?
+    INDIA = time.gmtime(time.time() + 5.5 * 3600)
+    LONG = {"locale": "en", "dateFormat": "dd MMMM yyyy"}
+    status, reports = call("GET", "/reports", tag="reports")
+
+
+    def campaign(report, trigger):
+        values = {"reportName": report["reportName"], "officeId": "1", "loanOfficerId": "-1", "staffId": "-1"}
+        for p in report.get("reportParameters") or []:
+            entry = REPORT_VALUES.get(p.get("parameterName"))
+            if entry:
+                values[entry[0]] = entry[1]
+                values[p.get("reportParameterName") or entry[0]] = entry[1]
+        body = dict(LONG, campaignName="Texts: " + report["reportName"], campaignType=1, triggerType=trigger, runReportId=report["id"],
+                    message="Dear {{fullName}} {{firstname}} {{firstName}}", paramValue=values, dateTimeFormat="dd MMMM yyyy HH:mm:ss")
+        status, answer = call("POST", "/smscampaigns", body=body, tag="campaign create " + report["reportName"])
+        if status != 200:
+            print("campaign %-50s not created: %s %s" % (report["reportName"], status, json.dumps(answer)[:300]))
+            return None
+        cid = answer["resourceId"]
+        status, answer = call("POST", "/smscampaigns/%s" % cid, {"command": "activate"}, dict(LONG, activationDate=time.strftime("%d %B %Y", INDIA)),
+                              tag="campaign activate " + report["reportName"])
+        if status != 200:
+            print("campaign %-50s not activated: %s %s" % (report["reportName"], status, json.dumps(answer)[:300]))
+        return cid
+
+
+    made = []
+    for report in reports or []:
+        if report.get("reportType") == "SMS" and (report.get("reportSubType") == "NonTriggered" or report["reportName"] in ("Loan Approved", "Client Activated", "Savings Activated")):
+            cid = campaign(report, 1 if report.get("reportSubType") == "NonTriggered" else 3)
+            if cid:
+                made.append((report, cid))
+    # events for the three triggered campaigns
+    today = time.strftime("%Y-%m-%d", INDIA)
+    st, a = call("POST", "/clients", body=dict(DATE, officeId=1, legalFormId=1, firstname="Nila", lastname="Event", mobileNo="9000000077", active=False, submittedOnDate=today), tag="event")
+    new = (a or {}).get("resourceId")
+    call("POST", "/clients/%s" % new, {"command": "activate"}, dict(DATE, activationDate=today), tag="event client activate")
+    st, a = call("POST", "/savingsaccounts", body=dict(DATE, clientId=new, productId=ids["savings_product"], submittedOnDate=today), tag="event")
+    sid = (a or {}).get("savingsId")
+    call("POST", "/savingsaccounts/%s" % sid, {"command": "approve"}, dict(DATE, approvedOnDate=today), tag="event")
+    call("POST", "/savingsaccounts/%s" % sid, {"command": "activate"}, dict(DATE, activatedOnDate=today), tag="event savings activate")
+    st, a = call("POST", "/loans", body=dict(DATE, clientId=new, productId=ids["loan_product"], principal=1000, loanTermFrequency=6, loanTermFrequencyType=2, numberOfRepayments=6,
+                 repaymentEvery=1, repaymentFrequencyType=2, interestRatePerPeriod=2, amortizationType=1, interestType=0, interestCalculationPeriodType=1,
+                 transactionProcessingStrategyCode="mifos-standard-strategy", loanType="individual", expectedDisbursementDate=today, submittedOnDate=today, loanOfficerId=ids["staff"]), tag="event")
+    lid = (a or {}).get("loanId")
+    st, a = call("POST", "/loans/%s" % lid, {"command": "approve"}, dict(DATE, approvedOnDate=today, expectedDisbursementDate=today), tag="event loan approve")
+    print("events: client %s savings %s loan %s approve %s" % (new, sid, lid, st))
+    time.sleep(3)  # the triggered campaigns run after the event
+    for report, cid in made:
+        status, answer = call("GET", "/sms/%s/messageByStatus" % cid, {"status": "100", "offset": "0", "limit": "200"}, tag="campaign messages " + report["reportName"])
+        texts = items(answer)
+        first = texts[0].get("message") if texts and isinstance(texts[0], dict) else ""
+        print("campaign %-50s %-12s messages: %3d  %r" % (report["reportName"], report.get("reportSubType"), len(texts), first))
+    print("with campaigns:", len(api.calls))
 
 if "jobs" in PARTS:
     status, jobs = call("GET", "/jobs", tag="jobs")
