@@ -1,0 +1,51 @@
+name: probe-pgsweep
+on:
+  push:
+    branches: [ci-probe-pgsweep]
+permissions:
+  contents: read
+concurrency:
+  group: probe-pgsweep
+  cancel-in-progress: true
+jobs:
+  sweep:
+    name: ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mariadb]
+    env:
+      FINERACT_IMAGE: apache/fineract:7b90ff0d09
+      COMPOSE: pg-probe/compose-${{ matrix.db }}.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the database and Fineract
+        run: |
+          mkdir -p build/fineract/logs && chmod -R 777 build
+          docker compose -f "$COMPOSE" up -d --quiet-pull
+          curl -sf -k --retry 60 --retry-all-errors --retry-delay 10 --connect-timeout 10 https://localhost:8443/fineract-provider/actuator/health
+      - name: Probe
+        run: python3 pg-probe/recon.py out
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p out
+          docker logs --timestamps fineract > out/fineract.log 2>&1 || true
+          docker logs --timestamps db > out/db.log 2>&1 || true
+          if [ "${{ matrix.db }}" = postgresql ]; then
+            docker exec db pg_dump -U root --schema-only --no-owner fineract_default > out/schema.sql || true
+          else
+            docker exec db sh -c 'mariadb-dump -uroot -p"$MYSQL_ROOT_PASSWORD" --no-data fineract_default' > out/schema.sql || true
+            docker exec db sh -c 'cat /var/lib/mysql/sql_errors.log*' > out/sql_errors.log || true
+          fi
+          ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-${{ matrix.db }}
+          path: out
+          retention-days: 14

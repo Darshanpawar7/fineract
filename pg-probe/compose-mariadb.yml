@@ -1,0 +1,35 @@
+services:
+  db:
+    image: mariadb:12.2
+    container_name: db
+    command: ["--plugin-load-add=sql_errlog", "--sql-error-log=FORCE_PLUS_PERMANENT", "--sql-error-log-rate=1", "--sql-error-log-rotations=2", "--sql-error-log-size-limit=200000000"]
+    env_file:
+      - ../config/docker/env/mysql.env
+    volumes:
+      - ../config/docker/mysql/conf.d/server_collation.cnf:/etc/mysql/conf.d/server_collation.cnf:ro
+      - ../config/docker/mariadb/conf.d/mariadb_compat.cnf:/etc/mysql/conf.d/mariadb_compat.cnf:ro
+      - ../config/docker/mysql/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--su-mysql", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  fineract:
+    image: ${FINERACT_IMAGE}
+    container_name: fineract
+    user: "1000:1000"
+    volumes:
+      - ../config/docker/logback/logback-override.xml:/app/logback-override.xml
+      - ../config/docker/aws/etc/credentials:/etc/aws/credentials:ro
+      - ../build/fineract/logs:/var/logs/fineract:rw
+    tmpfs:
+      - /tmp:rw,nosuid,size=512m
+    ports:
+      - "8443:8443"
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ../config/docker/env/fineract.env
+      - ../config/docker/env/fineract-common.env
+      - ../config/docker/env/fineract-mariadb.env

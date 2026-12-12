@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:18.3
+    container_name: db
+    command: ["postgres", "-c", "log_min_error_statement=error", "-c", "log_line_prefix=%m [%p] "]
+    env_file:
+      - ../config/docker/env/postgresql.env
+    volumes:
+      - ../config/docker/postgresql/docker-entrypoint-initdb.d/01-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-d", "postgres", "-U", "root"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+  fineract:
+    image: ${FINERACT_IMAGE}
+    container_name: fineract
+    user: "1000:1000"
+    volumes:
+      - ../config/docker/logback/logback-override.xml:/app/logback-override.xml
+      - ../config/docker/aws/etc/credentials:/etc/aws/credentials:ro
+      - ../build/fineract/logs:/var/logs/fineract:rw
+    tmpfs:
+      - /tmp:rw,nosuid,size=512m
+    ports:
+      - "8443:8443"
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ../config/docker/env/fineract.env
+      - ../config/docker/env/fineract-common.env
+      - ../config/docker/env/fineract-postgresql.env
