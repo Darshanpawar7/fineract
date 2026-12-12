@@ -5,6 +5,7 @@ next step goes on. The ids go to ids.json for the sweep."""
 import json
 import os
 import sys
+import time
 
 from api import Api
 
@@ -13,6 +14,7 @@ os.makedirs(OUT, exist_ok=True)
 api = Api(os.path.join(OUT, "seed-calls.jsonl"))
 ids, failed = {}, []
 D = {"locale": "en", "dateFormat": "yyyy-MM-dd"}
+TODAY = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 5.5 * 3600))  # the demo tenant is on Indian time
 
 
 def step(name, method, path, body=None, query=None, key="resourceId"):
@@ -174,7 +176,7 @@ def loan_product(key, name, short, **extra):
 
 lp1 = loan_product("loan_product", "Personal Loan", "PL1", fundId=fund)
 lp2 = loan_product("loan_product_cash", "farm loan", "FL2", **CASH)
-lp3 = loan_product("loan_product_accrual", "Trade Loan", "TL3", delinquencyBucketId=bucket, multiDisburseLoan=True, maxTrancheCount=3,
+lp3 = loan_product("loan_product_accrual", "Trade Loan", "TL3", delinquencyBucketId=bucket, multiDisburseLoan=True, maxTrancheCount=3, interestCalculationPeriodType=0,
                    outstandingLoanBalance=50000, disallowExpectedDisbursements=False, isArrearsBasedOnOriginalSchedule=False, **ACCRUAL)
 ALLOCATION = [{"transactionType": "DEFAULT", "futureInstallmentAllocationRule": "NEXT_INSTALLMENT", "paymentAllocationOrder": [
     {"order": i, "paymentAllocationRule": r} for i, r in enumerate([
@@ -200,7 +202,7 @@ SAVINGS_GL = {"accountingRule": 2, "savingsReferenceAccountId": gl["cash"], "ove
 sp1 = post("savings_product", "/savingsproducts", dict(SAVINGS, name="Simple Savings", shortName="SS1", description="simple"))
 sp2 = post("savings_product_cash", "/savingsproducts", dict(SAVINGS, name="gold savings", shortName="GS2", description="with accounting",
            allowOverdraft=True, overdraftLimit=1000, nominalAnnualInterestRateOverdraft=12, minOverdraftForInterestCalculation=0,
-           withdrawalFeeForTransfers=False, isDormancyTrackingActive=True, daysToInactive=30, daysToDormancy=60, daysToEscheat=90, **SAVINGS_GL))
+           withdrawalFeeForTransfers=False, isDormancyTrackingActive=True, daysToInactive=30, daysToDormancy=60, daysToEscheat=90, escheatLiabilityId=gl["payable"], **SAVINGS_GL))
 CHART = [{"fromDate": "2020-01-01", "dateFormat": "yyyy-MM-dd", "locale": "en", "isPrimaryGroupingByAmount": False,
           "chartSlabs": [{"description": "First", "periodType": 2, "fromPeriod": 1, "toPeriod": 6, "annualInterestRate": 5, "locale": "en"},
                          {"description": "Second", "periodType": 2, "fromPeriod": 7, "annualInterestRate": 7, "locale": "en"}]}]
@@ -259,9 +261,9 @@ cal = post("center_calendar", "/centers/%s/calendars" % center, {"title": "Weekl
 cal2 = post("group_calendar", "/groups/%s/calendars" % group2, {"title": "Monthly meeting", "typeId": 1, "repeating": True, "frequency": 3,
             "interval": 1, "startDate": "2026-01-05", **D})
 post("center_meeting", "/centers/%s/meetings" % center, {"calendarId": cal, "meetingDate": "2026-01-12",
-     "clientsAttendance": [{"clientId": c1, "attendanceType": 1}, {"clientId": c2, "attendanceType": 2}], **D})
+     "clientsAttendance": [{"clientId": c1, "attendanceType": {"id": 1}}, {"clientId": c2, "attendanceType": {"id": 2}}], **D})
 post("group_meeting", "/groups/%s/meetings" % group2, {"calendarId": cal2, "meetingDate": "2026-02-05",
-     "clientsAttendance": [{"clientId": c3, "attendanceType": 1}], **D})
+     "clientsAttendance": [{"clientId": c3, "attendanceType": {"id": 1}}], **D})
 post("group_role", "/groups/%s" % group, {"clientId": c1, "role": cv.get("GROUPROLE")}, {"command": "assignRole"})
 post("group_note", "/groups/%s/notes" % group, {"note": "Group note"})
 
@@ -288,13 +290,13 @@ s2 = savings("savings2", sp2, c2, external="sv-2")
 s3 = savings("savings_group", sp1, group=group, external="SV-3")
 s4 = savings("savings_pending", sp1, c3, external="SV-4", activate=False)
 s5 = savings("savings5", sp2, c1, external="SV-5")
-savings_tx("deposit1", s1, "deposit", "2026-01-07", 5000)
+savings_tx("deposit1", s1, "deposit", "2026-01-06", 50000)
 savings_tx("deposit2", s2, "deposit", "2026-01-08", 7000)
 savings_tx("deposit3", s3, "deposit", "2026-01-09", 900)
 savings_tx("withdraw1", s1, "withdrawal", "2026-02-07", 300)
 savings_tx("withdraw2", s5, "withdrawal", "2026-02-07", 200)
 post("savings_interest", "/savingsaccounts/%s" % s1, {}, {"command": "postInterest"})
-post("savings_hold", "/savingsaccounts/%s/transactions" % s1, {"transactionDate": "2026-04-01", "transactionAmount": 50, "reasonForBlock": "check", **D}, {"command": "holdAmount"})
+post("savings_hold", "/savingsaccounts/%s/transactions" % s1, {"transactionDate": TODAY, "transactionAmount": 50, "reasonForBlock": "check", **D}, {"command": "holdAmount"})
 post("savings_charge", "/savingsaccounts/%s/charges" % s1, {"chargeId": charge["savings_due_date"], "amount": 10, "dueDate": "2026-12-20", **D})
 post("savings_charge2", "/savingsaccounts/%s/charges" % s2, {"chargeId": charge["savings_monthly"], "amount": 10, "feeOnMonthDay": "05 March",
      "monthDayFormat": "dd MMMM", "feeInterval": 1, **D})
@@ -321,9 +323,12 @@ dividend = post("dividend", "/shareproduct/%s/dividend" % shp, {"dividendPeriodS
                 "dividendAmount": 100, **D}, key="subResourceId")
 
 # ---- loans --------------------------------------------------------------------------------------------------------
+collateral = post("collateral_type", "/collateral-management", {"name": "Gold", "quality": "24k", "basePrice": 100, "unitType": "gram", "pctToBase": 80,
+                  "currency": "USD", "locale": "en"})
+pledge = post("client_collateral", "/clients/%s/collaterals" % c1, {"collateralId": collateral, "quantity": 100, "locale": "en"})
 
 
-def loan(key, product, client=None, group=None, kind="individual", external=None, approve=True, disburse=True, date="2026-02-02", amount=6000, **extra):
+def loan(key, product, client=None, group=None, kind="individual", external=None, approve=True, disburse=True, date="2026-02-02", amount=6000, paid=None, **extra):
     body = {"productId": product, "principal": amount, "loanTermFrequency": 6, "loanTermFrequencyType": 2, "numberOfRepayments": 6,
             "repaymentEvery": 1, "repaymentFrequencyType": 2, "interestRatePerPeriod": 2, "amortizationType": 1, "interestType": 0,
             "interestCalculationPeriodType": 1, "transactionProcessingStrategyCode": "mifos-standard-strategy", "loanType": kind,
@@ -338,7 +343,7 @@ def loan(key, product, client=None, group=None, kind="individual", external=None
     if lid and approve:
         post(key + "_approve", "/loans/%s" % lid, {"approvedOnDate": date, "approvedLoanAmount": amount, "expectedDisbursementDate": date, **D}, {"command": "approve"})
         if disburse:
-            post(key + "_disburse", "/loans/%s" % lid, {"actualDisbursementDate": date, "transactionAmount": amount, "paymentTypeId": 1, **D}, {"command": "disburse"})
+            post(key + "_disburse", "/loans/%s" % lid, {"actualDisbursementDate": date, "transactionAmount": paid or amount, "paymentTypeId": 1, **D}, {"command": "disburse"})
     return lid
 
 
@@ -351,7 +356,7 @@ def loan_tx(key, lid, command, date, amount=None, **extra):
     return post(key, "/loans/%s/transactions" % lid, body, {"command": command})
 
 
-l1 = loan("loan", lp1, c1, external="LN-1", linkAccountId=s1, collateral=[{"type": cv.get("LoanCollateral"), "value": 500, "description": "ring"}],
+l1 = loan("loan", lp1, c1, external="LN-1", linkAccountId=s1, collateral=[{"clientCollateralId": pledge, "quantity": 80}],
           charges=[{"chargeId": charge["loan_due_date"], "amount": 15, "dueDate": "2026-05-01"}])
 loan_tx("loan_repay", l1, "repayment", "2026-03-02", 1100, externalId="LT-1", note="paid")
 post("loan_charge", "/loans/%s/charges" % l1, {"chargeId": charge["loan_due_date"], "amount": 20, "dueDate": "2026-06-01", "externalId": "LC-1", **D})
@@ -362,20 +367,21 @@ post("loan_guarantor_external", "/loans/%s/guarantors" % l1, {"guarantorTypeId":
      "firstname": "Gopal", "lastname": "Iyer", "dob": "1980-01-01", **D})
 l2 = loan("loan_cash", lp2, c2, external="ln-2")
 loan_tx("loan_cash_payoff", l2, "repayment", "2026-08-03", 6720)
-l3 = loan("loan_accrual", lp3, c1, external="LN-3", date="2026-06-01", maxOutstandingLoanBalance=50000, fixedEmiAmount=1200,
+l3 = loan("loan_accrual", lp3, c1, external="LN-3", date="2026-06-01", maxOutstandingLoanBalance=50000, interestCalculationPeriodType=0,
           disbursementData=[{"expectedDisbursementDate": "2026-06-01", "principal": 6000, "approvedPrincipal": 6000}])
 loan_tx("loan_accrual_repay", l3, "repayment", "2026-07-01", 1100, externalId="LT-3")
 loan_tx("loan_accrual_waive", l3, "waiveinterest", "2026-08-01", 20)
 l4 = loan("loan_pending", lp1, c3, external="LN-4", approve=False)
+post("loan_collateral_old", "/loans/%s/collaterals" % l4, {"collateralTypeId": cv.get("LoanCollateral"), "value": 500, "description": "ring", "locale": "en"})
 l5 = loan("loan_approved", lp1, c2, external="LN-5", disburse=False)
 l6 = loan("loan_group", lp1, group=group, kind="group", external="LN-6")
 l7 = loan("loan_jlg", lp1, c1, group=group, kind="jlg", external="LN-7")
 l8 = loan("loan_writeoff", lp2, c3, external="LN-8")
 loan_tx("loan_writeoff_tx", l8, "writeoff", "2026-09-01")
-l9 = loan("loan_chargeoff", lp3, c2, external="LN-9", date="2026-03-02", maxOutstandingLoanBalance=50000,
+l9 = loan("loan_chargeoff", lp3, c2, external="LN-9", date="2026-03-02", maxOutstandingLoanBalance=50000, interestCalculationPeriodType=0,
           disbursementData=[{"expectedDisbursementDate": "2026-03-02", "principal": 6000, "approvedPrincipal": 6000}])
 loan_tx("loan_chargeoff_tx", l9, "charge-off", "2026-10-01", chargeOffReasonId=cv.get("ChargeOffReasons"))
-l10 = loan("loan_progressive", lp4, c1, external="LN-10", date="2026-09-01", transactionProcessingStrategyCode="advanced-payment-allocation-strategy", amount=3000)
+l10 = loan("loan_progressive", lp4, c1, external="LN-10", date="2026-09-01", transactionProcessingStrategyCode="advanced-payment-allocation-strategy", amount=3000, paid=2500)
 loan_tx("loan_progressive_repay", l10, "repayment", "2026-10-01", 550, externalId="LT-10")
 loan_tx("loan_capitalized", l10, "capitalizedIncome", "2026-10-02", 30, externalId="LT-11")
 loan_tx("loan_buydown", l10, "buyDownFee", "2026-10-03", 20, externalId="LT-12")
@@ -385,9 +391,6 @@ post("originator", "/loan-originators", {"externalId": "ORG-1", "name": "Origin 
      "originatorTypeId": cv.get("LoanOriginatorType"), "channelTypeId": cv.get("LoanOriginationChannelType")})
 own = post("asset_owner_sale", "/external-asset-owners/transfers/loans/%s" % l3, {"ownerExternalId": "OWN-1", "transferExternalId": "TR-1",
            "settlementDate": "2026-12-20", "purchasePriceRatio": "1.0", **D}, {"command": "sale"})
-collateral = post("collateral_type", "/collateral-management", {"name": "Gold", "quality": "24k", "basePrice": 100, "unitType": "gram", "pctToBase": 80,
-                  "currency": "USD", "locale": "en"})
-post("client_collateral", "/clients/%s/collaterals" % c1, {"collateralId": collateral, "quantity": 10, "locale": "en"})
 
 # ---- transfers and standing instructions --------------------------------------------------------------------------
 post("transfer", "/accounttransfers", {"fromOfficeId": 1, "fromClientId": c1, "fromAccountType": 2, "fromAccountId": s1, "toOfficeId": 1,
@@ -421,7 +424,7 @@ definitions, low = [], 0
 for i, cat in enumerate(cats):
     high = [30, 60, 90, 99999][min(i, 3)]
     definitions.append({"categoryId": cat["id"], "categoryName": cat.get("categoryName"), "minAge": low, "maxAge": high, "provisioningPercentage": 5 * (i + 1),
-                        "liabilityAccount": gl["provision"], "expenseAccount": gl["losses"], "locale": "en"})
+                        "liabilityAccount": gl["provision"], "expenseAccount": gl["losses"]})
     low = high + 1
 post("provisioning_criteria", "/provisioningcriteria", {"criteriaName": "General", "loanProducts": [{"id": lp1, "name": "Personal Loan", "includeInBorrowerCycle": False}],
      "definitions": definitions, "locale": "en"})
@@ -439,11 +442,11 @@ sms = post("sms_campaign", "/smscampaigns", {"campaignName": "Campaign 1", "camp
 post("sms_campaign_activate", "/smscampaigns/%s" % sms, {"activationDate": "12 December 2026", "locale": "en", "dateFormat": "dd MMMM yyyy"}, {"command": "activate"})
 post("sms", "/sms", {"clientId": c1, "message": "hello", "campaignId": sms})
 rules = get("/email/campaign/template") or {}
-post("email_campaign", "/email/campaign", {"campaignName": "Mail 1", "campaignType": 1, "emailSubject": "Hello", "emailMessage": "Hi", "businessRuleId": 1,
-     "paramValue": {"officeId": "1"}, "locale": "en", "dateFormat": "dd MMMM yyyy"})
+post("email_campaign", "/email/campaign", {"campaignName": "Mail 1", "campaignType": 1, "emailSubject": "Hello", "emailMessage": "Hi",
+     "businessRuleId": prospective[0]["id"] if prospective else 1, "paramValue": json.dumps({"reportName": "Prospective Clients", "officeId": "1", "loanOfficerId": "-1"}), "locale": "en", "dateFormat": "dd MMMM yyyy"})
 post("email", "/email", {"clientId": c1, "emailSubject": "Hello", "emailMessage": "Hi there"})
 post("hook", "/hooks", {"name": "Web", "isActive": True, "displayName": "Hook 1", "events": [{"actionName": "CREATE", "entityName": "FUND"}],
-     "config": {"Payload URL": "http://localhost:9999/", "Content Type": "json"}})
+     "config": {"Payload URL": "http://host.docker.internal:9999/", "Content Type": "json"}})
 post("template", "/templates", {"name": "Letter", "text": "Dear {{client.displayName}}", "entity": 0, "type": 0,
      "mappers": [{"mappersorder": 0, "mapperskey": "client", "mappersvalue": "clients/{{clientId}}?tenantIdentifier=default"}]})
 survey = post("survey", "/surveys", {"key": "S1", "name": "Survey 1", "description": "d", "countryCode": "IN", "questionDatas": [
@@ -462,7 +465,7 @@ post("dt_client", "/datatables", {"datatableName": "dt_client_extra", "apptableN
     {"name": "score", "type": "Number", "mandatory": False}, {"name": "active_flag", "type": "Boolean", "mandatory": False},
     {"name": "kind", "type": "Dropdown", "code": "Gender", "mandatory": False}]}, key="resourceIdentifier")
 post("dt_client_row", "/datatables/dt_client_extra/%s" % c1, {"Nick Name": "Ash", "joinedOn": "2026-01-01", "score": 5, "active_flag": True,
-     "kind_cd_Gender": cv.get("Gender"), "Gender_cd_kind": cv.get("Gender"), **D})
+     "Gender_cd_kind": cv.get("Gender"), **D})
 post("dt_loan", "/datatables", {"datatableName": "dt_loan_visits", "apptableName": "m_loan", "multiRow": True, "columns": [
     {"name": "visitedOn", "type": "Date", "mandatory": False}, {"name": "remark", "type": "Text", "mandatory": False},
     {"name": "amount", "type": "Decimal", "mandatory": False}, {"name": "at", "type": "DateTime", "mandatory": False}]}, key="resourceIdentifier")
@@ -483,7 +486,9 @@ put("mc_off", "/configurations/name/maker-checker", {"enabled": False})
 # ---- working capital loans ----------------------------------------------------------------------------------------
 wcp = post("wc_product", "/working-capital-loan-products", {"name": "Working capital", "shortName": "WC1", "externalId": "WP-1", "currencyCode": "USD",
            "digitsAfterDecimal": 2, "inMultiplesOf": 0, "amortizationType": "EIR", "npvDayCount": 360, "principal": 10000, "minPrincipal": 100,
-           "maxPrincipal": 100000, "periodPaymentRate": 18, "repaymentEvery": 30, "repaymentFrequencyType": "DAYS", "locale": "en", "dateFormat": "yyyy-MM-dd"})
+           "maxPrincipal": 100000, "periodPaymentRate": 18, "repaymentEvery": 30, "repaymentFrequencyType": "DAYS", "locale": "en", "dateFormat": "yyyy-MM-dd", "accountingRule": "NONE",
+           "paymentAllocation": [{"transactionType": "DEFAULT", "paymentAllocationOrder": [{"order": i, "paymentAllocationRule": r} for i, r in enumerate(
+               ["DUE_PENALTY", "DUE_FEE", "DUE_PRINCIPAL", "IN_ADVANCE_PENALTY", "IN_ADVANCE_FEE", "IN_ADVANCE_PRINCIPAL"], 1)]}]})
 wcl = post("wc_loan", "/working-capital-loans", {"clientId": c1, "productId": wcp, "principalAmount": 5000, "periodPaymentRate": 18, "totalPaymentVolume": 100000,
            "externalId": "WL-1", "submittedOnDate": "2026-03-01", "expectedDisbursementDate": "2026-03-01", **D})
 post("wc_approve", "/working-capital-loans/%s" % wcl, {"approvedOnDate": "2026-03-01", "approvedLoanAmount": 5000, "expectedDisbursementDate": "2026-03-01", **D}, {"command": "approve"})

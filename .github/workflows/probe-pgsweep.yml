@@ -23,6 +23,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Get the MariaDB driver (the public image only has the PostgreSQL one)
+        if: matrix.db == 'mariadb'
+        run: |
+          mkdir -p build/plugins
+          curl -sSf -o build/plugins/mariadb-java-client.jar https://repo1.maven.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.10/mariadb-java-client-3.5.10.jar
+          echo "919b8c1c771d9ee3465811462f242c9543ab401e140c64988ddbf1d8abcb18b2  build/plugins/mariadb-java-client.jar" | sha256sum -c
       - name: Start the database and Fineract
         run: |
           mkdir -p build/fineract/logs && chmod -R 777 build
@@ -30,6 +36,7 @@ jobs:
           curl -sf -k --retry 60 --retry-all-errors --retry-delay 10 --connect-timeout 10 https://localhost:8443/fineract-provider/actuator/health
       - name: Probe
         run: |
+          python3 -m http.server 9999 --directory config > /dev/null 2>&1 &
           python3 pg-probe/seed.py out | tee seed.txt
           python3 pg-probe/sweep.py out | tee sweep.txt
           cp seed.txt sweep.txt out/

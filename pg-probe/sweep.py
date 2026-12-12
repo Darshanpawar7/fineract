@@ -16,15 +16,15 @@ api = Api(os.path.join(OUT, "calls.jsonl"))
 answers = gzip.open(os.path.join(OUT, "answers.jsonl.gz"), "wt", encoding="utf-8")
 known = json.load(open(os.path.join(OUT, "ids.json"), encoding="utf-8"))
 ids, cv = known["ids"], known["cv"]
-seen = set()
+seen = {}  # what was asked already: its status and answer
 
 
 def call(method, path, query=None, body=None, tag=""):
     key = (method, path, json.dumps(query or {}, sort_keys=True), json.dumps(body, sort_keys=True) if body else "")
     if key in seen:
-        return None, None
-    seen.add(key)
+        return seen[key]
     status, answer = api.call(method, path, query, body, tag=tag)
+    seen[key] = (status, answer)
     size = api.calls[-1]["bytes"]
     if status == 200 and size < 60000:
         answers.write(json.dumps({"n": len(api.calls), "method": method, "path": path, "query": query or {}, "body": body, "answer": answer}) + "\n")
