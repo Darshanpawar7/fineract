@@ -23,6 +23,7 @@ names and audit timestamps are removed first, so only what a customer or an acco
 amounts, business dates, statuses, schedule rows, transactions, charges and journal entries.
 """
 import argparse
+import copy
 import json
 import re
 from decimal import Decimal
@@ -32,7 +33,18 @@ from pathlib import Path
 DROP_KEY = re.compile(r"^(id|externalId|accountNo|resourceId|clientName|displayName|clientDisplayName|groupName"
                       r"|loanOfficerName|staffName|officeName|clientAccountNo|clientExternalId)$|Id$|Ids$|ExternalId$"
                       r"|AccountNo$|Username$|Firstname$|Lastname$|FirstName$|LastName$")
-DROP_KEY_ANY_CASE = re.compile(r"created|lastmodified|modifiedon", re.IGNORECASE)
+DROP_KEY_ANY_CASE = re.compile(r"created|lastmodified|modifiedon|lastupdated", re.IGNORECASE)
+
+# Lists that Fineract returns in no fixed order (two identical runs gave them in different orders), with the fields
+# that identify an element. They are sorted by those fields, then by the whole element, before comparing.
+UNORDERED_LISTS = {
+    "loanChargePaidByList": ("installmentNumber", "name"),
+    "charges": ("name", "dueDate"),
+    "transactionRelations": ("relationType", "toLoanTransaction", "fromLoanTransaction"),
+    "disbursementDetails": ("expectedDisbursementDate", "actualDisbursementDate"),
+}
+# Database ids of other transactions; replaced by the position of that transaction in the loan.
+TRANSACTION_REFERENCES = ("toLoanTransaction", "fromLoanTransaction")
 
 CATEGORIES = (
     ("journalEntries", "accounting (journal entries)"),
@@ -57,13 +69,50 @@ def as_date(value):
     return None
 
 
-def clean(value):
+def canonical(value):
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+def element_key(element, fields):
+    if not isinstance(element, dict):
+        return ((), canonical(element))
+    return (tuple(str(element.get(f, "")) for f in fields), canonical(element))
+
+
+def schedule_row_key(row):
+    # Rows keep their order (due date, then period number); payout rows of the same day, which carry no period
+    # number and came back in either order, are ordered by their content.
+    if not isinstance(row, dict):
+        return ("", -1, canonical(row))
+    period = row.get("period")
+    return (str(row.get("dueDate", "")), period if isinstance(period, int) else -1, canonical(row))
+
+
+def clean(value, key=None):
     if isinstance(value, dict):
-        return {k: clean(v) for k, v in value.items() if not DROP_KEY.search(k) and not DROP_KEY_ANY_CASE.search(k)}
+        return {k: clean(v, k) for k, v in value.items() if not DROP_KEY.search(k) and not DROP_KEY_ANY_CASE.search(k)}
     if isinstance(value, list):
         date = as_date(value)
-        return date if date else [clean(v) for v in value]
+        if date:
+            return date
+        cleaned = [clean(v) for v in value]
+        if key in UNORDERED_LISTS:
+            return sorted(cleaned, key=lambda e: element_key(e, UNORDERED_LISTS[key]))
+        if key == "periods":
+            return sorted(cleaned, key=schedule_row_key)
+        return cleaned
     return value
+
+
+def replace_transaction_references(transactions, transaction_index):
+    for transaction in transactions:
+        if not isinstance(transaction, dict):
+            continue
+        for relation in transaction.get("transactionRelations") or []:
+            for field in TRANSACTION_REFERENCES:
+                if isinstance(relation, dict) and field in relation:
+                    position = transaction_index.get(relation[field])
+                    relation[field] = "transaction %d" % position if position is not None else "(not in this loan)"
 
 
 def journal_entry(entry, transaction_index):
@@ -85,10 +134,11 @@ def journal_sort_key(entry):
 
 
 def normalize_loan(item):
-    loan = item.get("loan") or {}
+    loan = copy.deepcopy(item.get("loan") or {})  # each run is compared more than once: never change it
     transactions = loan.get("transactions") or []
     transaction_index = {t.get("id"): i for i, t in enumerate(transactions) if isinstance(t, dict)}
     entries = [journal_entry(e, transaction_index) for e in item.get("journalEntries") or []]
+    replace_transaction_references(transactions, transaction_index)
     return {"loan": clean(loan), "journalEntries": sorted(entries, key=journal_sort_key)}
 
 
