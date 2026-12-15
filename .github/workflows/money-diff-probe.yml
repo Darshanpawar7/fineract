@@ -81,7 +81,7 @@ jobs:
           for feature in $FEATURES; do
             s=$(date +%s)
             if ./gradlew --no-daemon --console=plain :fineract-e2e-tests-runner:cucumber \
-                -Pcucumber.features="fineract-e2e-tests-runner/src/test/resources/features/$feature" \
+                -Pcucumber.features="src/test/resources/features/$feature" \
                 -x buildJavaSdk -x :fineract-client:buildJavaSdk -x :fineract-client-feign:buildJavaSdk \
                 -x :fineract-avro-schemas:buildJavaSdk -x allureReport > "out/$feature.log" 2>&1; then r=passed; else r=failed; fi
             summary=$(grep -E '^[0-9]+ Scenarios' "out/$feature.log" | tail -1)
