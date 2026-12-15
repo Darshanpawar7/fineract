@@ -1,0 +1,13 @@
+diff --git a/fineract-provider/src/main/java/org/apache/fineract/accounting/journalentry/service/AccrualBasedAccountingProcessorForLoan.java b/fineract-provider/src/main/java/org/apache/fineract/accounting/journalentry/service/AccrualBasedAccountingProcessorForLoan.java
+index 53dfcc6be..97e9db34a 100644
+--- a/fineract-provider/src/main/java/org/apache/fineract/accounting/journalentry/service/AccrualBasedAccountingProcessorForLoan.java
++++ b/fineract-provider/src/main/java/org/apache/fineract/accounting/journalentry/service/AccrualBasedAccountingProcessorForLoan.java
+@@ -1780,7 +1780,7 @@ public class AccrualBasedAccountingProcessorForLoan implements AccountingProcess
+                 }
+             } else {
+                 final GLAccount account = this.helper.getLinkedGLAccountForLoanProduct(loanProductId,
+-                        AccrualAccountsForLoan.FEES_RECEIVABLE.getValue(), paymentTypeId);
++                        AccrualAccountsForLoan.INCOME_FROM_FEES.getValue(), paymentTypeId);
+                 if (accountMap.containsKey(account)) {
+                     final BigDecimal amount = accountMap.get(account).add(feesAmount);
+                     accountMap.put(account, amount);
