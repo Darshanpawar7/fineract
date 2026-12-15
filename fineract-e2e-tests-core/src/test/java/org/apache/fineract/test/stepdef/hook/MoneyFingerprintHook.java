@@ -32,7 +32,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.test.api.ApiProperties;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -170,6 +169,6 @@ public class MoneyFingerprintHook {
 
     private static Path outputDir() {
         String dir = System.getenv(OUTPUT_DIR_ENV);
-        return dir == null || dir.isBlank() ? null : Paths.get(dir);
+        return dir == null || dir.isBlank() ? null : Path.of(dir);
     }
 }
