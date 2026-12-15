@@ -1,0 +1,60 @@
+name: probe-3543
+on:
+  push:
+    branches: [ci-probe-3543]
+permissions:
+  contents: read
+jobs:
+  databases:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: KYC database tests (new code), old-query probe, interop unit test
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "org.apache.fineract.interoperation.service.InteropServiceKycDatabaseTest" --tests "org.apache.fineract.interoperation.service.InteropKycLegacyQueryProbeTest" --tests "org.apache.fineract.interoperation.service.InteropServiceImplTest" -PtestDatabaseEngine=${{ matrix.db }} -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: Results
+        if: always()
+        run: |
+          for f in fineract-provider/build/test-results/test/*Interop*.xml; do grep -h -o '<testsuite [^>]*>' "$f" | sed -E 's/ (timestamp|hostname|time)="[^"]*"//g'; grep -h -o '<testcase name="[^"]*"[^>]*>\(<skipped[^>]*>\)\?' "$f" | sed -E 's/ (classname|time)="[^"]*"//g'; done || true
+          grep -h "LEGACY_PROBE_RESULT" fineract-provider/build/test-results/test/*InteropKycLegacyQueryProbeTest.xml || true
+          grep -h -A3 "<failure" fineract-provider/build/test-results/test/*Interop*.xml | cut -c1-400 || true
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Remove the probe-only test
+        run: rm fineract-provider/src/test/java/org/apache/fineract/interoperation/service/InteropKycLegacyQueryProbeTest.java
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Spotless, Checkstyle, compile with Error Prone, modernizer
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessCheck :fineract-provider:checkstyleMain :fineract-provider:checkstyleTest :fineract-provider:compileTestJava :fineract-provider:modernizer -x buildJavaSdk
+      - name: What spotlessApply would change
+        if: failure()
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessApply -x buildJavaSdk && git diff
