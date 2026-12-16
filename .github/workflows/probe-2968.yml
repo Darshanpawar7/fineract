@@ -1,0 +1,65 @@
+# Probe only (fork): the asset owner search test after InitiateExternalAssetOwnerTransferTest, before and after the fix.
+name: probe-2968
+on:
+  push:
+    branches: [ci-probe-2968]
+permissions:
+  contents: read
+jobs:
+  order:
+    name: ${{ matrix.variant }} (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [develop, fix]
+        db: [postgresql]
+    env:
+      TZ: Asia/Kolkata
+      IMAGE_NAME: fineract
+      COMPOSE_FILE: docker-compose-${{ matrix.db }}-test.yml
+      ORG_GRADLE_PROJECT_testDatabaseEngine: ${{ matrix.db }}
+      AWS_ENDPOINT_URL: http://localhost:4566
+      AWS_ACCESS_KEY_ID: localstack
+      AWS_SECRET_ACCESS_KEY: localstack
+      AWS_REGION: us-east-1
+      FINERACT_TEST_EXTERNAL_HOST: host.docker.internal
+      PKG: org.apache.fineract.integrationtests.investor.externalassetowner
+      SKIP: -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotlessApply -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Use develop's test
+        if: matrix.variant == 'develop'
+        run: |
+          git checkout HEAD~2 -- integration-tests/src/test
+          git status --short
+      - name: Build Fineract
+        uses: ./.github/actions/setup-and-build-fineract
+        with:
+          cache-read-only: 'true'
+      - name: Build the image
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:jibDockerBuild -Djib.to.image=$IMAGE_NAME -x test -x cucumber -x buildJavaSdk
+      - name: Start the stack
+        run: |
+          ls docker-compose-*-test.yml
+          docker compose -f "$COMPOSE_FILE" up -d db localstack mock-oauth2-server
+          timeout 120 bash -c 'until docker compose -f "$COMPOSE_FILE" exec -T localstack awslocal s3api create-bucket --bucket fineract-reports; do sleep 5; done' || true
+          docker compose -f "$COMPOSE_FILE" up -d fineract
+          curl -f -k --retry 60 --retry-all-errors --connect-timeout 30 --retry-delay 10 https://localhost:8443/fineract-provider/actuator/health
+      - name: First the search test alone (as in a shard of its own)
+        run: ./gradlew --no-daemon --console=plain :integration-tests:test --tests "$PKG.SearchExternalAssetOwnerTransferTest" --rerun --no-build-cache $SKIP
+      - name: Then InitiateExternalAssetOwnerTransferTest
+        run: ./gradlew --no-daemon --console=plain :integration-tests:test --tests "$PKG.InitiateExternalAssetOwnerTransferTest" --rerun --no-build-cache $SKIP
+      - name: What the search lists first
+        run: |
+          docker compose -f "$COMPOSE_FILE" exec -T db sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d fineract_default -c "select t.settlement_date, t.status, o.external_id as owner, count(*) over (partition by t.owner_id) as transfers_of_owner from m_external_asset_owner_transfer t join m_external_asset_owner o on o.id = t.owner_id order by t.settlement_date desc limit 5"'
+      - name: Then the search test again
+        run: ./gradlew --no-daemon --console=plain :integration-tests:test --tests "$PKG.SearchExternalAssetOwnerTransferTest" --rerun --no-build-cache $SKIP
+      - name: Formatting
+        if: always() && matrix.variant == 'fix' && matrix.db == 'postgresql'
+        run: ./gradlew --no-daemon --console=plain :integration-tests:spotlessCheck :integration-tests:checkstyleTest
