@@ -1,0 +1,36 @@
+name: probe-3464-style
+on:
+  push:
+    branches: [ci-probe-3464-style]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Checkstyle, compile with Error Prone, modernizer
+        run: ./gradlew --no-daemon --console=plain --continue :fineract-provider:checkstyleMain :fineract-provider:checkstyleTest :fineract-provider:compileTestJava :fineract-provider:modernizer -x buildJavaSdk
+      - name: Spotless for Java, with retries for its downloads
+        if: always()
+        run: |
+          for i in 1 2 3 4 5 6; do
+            ./gradlew --no-daemon --console=plain :fineract-provider:spotlessJavaCheck -x buildJavaSdk > spotless.log 2>&1 && { echo "STYLE OK"; exit 0; }
+            grep -q "Failed to provision\|Could not GET\|Could not resolve\|disabled due to earlier error" spotless.log || break
+            echo "attempt $i: download failed"; sleep 60
+          done
+          tail -60 spotless.log
+          exit 1
