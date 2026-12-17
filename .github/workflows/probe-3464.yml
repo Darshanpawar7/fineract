@@ -1,0 +1,76 @@
+name: probe-3464
+on:
+  push:
+    branches: [ci-probe-3464]
+permissions:
+  contents: read
+jobs:
+  fixed:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Credit report database test
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "org.apache.fineract.infrastructure.creditbureau.data.CreditReportReadPlatformServiceDatabaseTest" --tests "org.apache.fineract.infrastructure.creditbureau.data.OldCreditReportQueryProbeTest" -PtestDatabaseEngine=${{ matrix.db }} -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: Results
+        if: always()
+        run: grep -h -E '<testsuite |<testcase |OLD QUERY' fineract-provider/build/test-results/test/*CreditReport*.xml || true
+  full-provider:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: All fineract-provider tests (PostgreSQL, one JVM with a 6g heap; upstream CI splits them into shards)
+        run: |
+          printf 'gradle.projectsEvaluated { gradle.rootProject.allprojects { tasks.withType(Test).configureEach { maxHeapSize = "6g" } } }\n' > "$RUNNER_TEMP/heap.gradle"
+          ./gradlew --no-daemon --console=plain --init-script "$RUNNER_TEMP/heap.gradle" :fineract-provider:test -PtestDatabaseEngine=postgresql -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Spotless, Checkstyle, compile with Error Prone, modernizer
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessCheck :fineract-provider:checkstyleMain :fineract-provider:checkstyleTest :fineract-provider:compileTestJava :fineract-provider:modernizer -x buildJavaSdk
+      - name: What spotlessApply would change
+        if: failure()
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessApply -x buildJavaSdk && git diff
