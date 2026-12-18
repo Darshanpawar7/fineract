@@ -1,0 +1,82 @@
+name: probe-3620b
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      with:
+        java-version: '25'
+        distribution: zulu
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        fetch-tags: true
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+    - name: Build Avro Java SDK
+      run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+    - name: Generate the Java clients (as the upstream setup-and-build action does)
+      run: './gradlew --no-daemon --console=plain :fineract-client:buildJavaSdk
+
+        ./gradlew --no-daemon --console=plain :fineract-client-feign:buildJavaSdk
+
+        '
+    - name: Spotless, Checkstyle, compile, modernizer
+      run: ./gradlew --no-daemon --console=plain --continue :fineract-working-capital-loan:spotlessCheck :fineract-working-capital-loan:checkstyleMain :fineract-working-capital-loan:checkstyleTest :fineract-working-capital-loan:compileTestJava :fineract-working-capital-loan:modernizer :integration-tests:spotlessCheck :integration-tests:checkstyleTest :integration-tests:compileTestJava -x buildJavaSdk
+    - name: What spotlessApply would change
+      if: failure()
+      run: ./gradlew --no-daemon --console=plain :fineract-working-capital-loan:spotlessApply -x buildJavaSdk && git diff
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TZ: Asia/Kolkata
+      IMAGE_NAME: fineract
+      COMPOSE_FILE: docker-compose-postgresql-test.yml
+      AWS_ENDPOINT_URL: http://localhost:4566
+      AWS_ACCESS_KEY_ID: localstack
+      AWS_SECRET_ACCESS_KEY: localstack
+      AWS_REGION: us-east-1
+      FINERACT_REPORT_EXPORT_S3_ENABLED: true
+      FINERACT_REPORT_EXPORT_S3_BUCKET_NAME: fineract-reports
+      FINERACT_TEST_EXTERNAL_HOST: host.docker.internal
+    steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      with:
+        java-version: '25'
+        distribution: zulu
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        fetch-tags: true
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+    - name: Build Avro Java SDK
+      run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+    - name: Generate the Java clients (as the upstream setup-and-build action does)
+      run: './gradlew --no-daemon --console=plain :fineract-client:buildJavaSdk
+
+        ./gradlew --no-daemon --console=plain :fineract-client-feign:buildJavaSdk
+
+        '
+    - name: Build the image
+      run: ./gradlew --no-daemon --console=plain :fineract-provider:jibDockerBuild -Djib.to.image=$IMAGE_NAME -x test -x cucumber -x buildJavaSdk
+    - name: Start dependencies
+      run: docker compose -f "$COMPOSE_FILE" up -d db localstack mock-oauth2-server
+    - name: Start Fineract
+      run: docker compose -f "$COMPOSE_FILE" up -d fineract
+    - name: Wait for Fineract
+      run: curl -f -k --retry 60 --retry-all-errors --connect-timeout 30 --retry-delay 30 https://localhost:8443/fineract-provider/actuator/health
+    - name: Working capital loan CRUD integration test (includes the two new list tests)
+      run: ./gradlew --no-daemon --console=plain :integration-tests:test --tests "org.apache.fineract.integrationtests.WorkingCapitalLoanApplicationCRUDTest" -x buildJavaSdk -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer
+    - name: Results
+      if: always()
+      run: grep -h -E '<testsuite |<testcase |<failure' integration-tests/build/test-results/test/*WorkingCapitalLoanApplicationCRUDTest*.xml || true
+'on':
+  push:
+    branches:
+    - ci-probe-3620b
