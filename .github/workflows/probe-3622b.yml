@@ -1,0 +1,30 @@
+name: probe-3622b
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      with:
+        java-version: '25'
+        distribution: zulu
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        fetch-tags: true
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+    - name: Build Avro Java SDK
+      run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+    - name: Spotless, Checkstyle, compile, modernizer
+      run: ./gradlew --no-daemon --console=plain --continue :fineract-savings:spotlessCheck :fineract-savings:checkstyleMain :fineract-savings:modernizer :fineract-provider:spotlessCheck :fineract-provider:checkstyleTest :fineract-provider:compileTestJava -x buildJavaSdk
+    - name: What spotlessApply would change
+      if: failure()
+      run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessApply :fineract-savings:spotlessApply -x buildJavaSdk && git diff
+'on':
+  push:
+    branches:
+    - ci-probe-3622b
