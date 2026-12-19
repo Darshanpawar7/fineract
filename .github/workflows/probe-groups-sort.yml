@@ -1,0 +1,89 @@
+name: probe-groups-sort
+on:
+  push:
+    branches: [ci-probe-groups-sort]
+permissions:
+  contents: read
+jobs:
+  fixed:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Generate the Java clients
+        run: |
+          ./gradlew --no-daemon --console=plain :fineract-client:buildJavaSdk
+          ./gradlew --no-daemon --console=plain :fineract-client-feign:buildJavaSdk
+      - name: New test with the fix
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "*GroupReadPlatformServiceImplTest" -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: Results
+        if: always()
+        run: grep -h -E '<testsuite |<testcase |<failure' fineract-provider/build/test-results/test/*GroupReadPlatformServiceImplTest*.xml || true
+  old:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Generate the Java clients
+        run: |
+          ./gradlew --no-daemon --console=plain :fineract-client:buildJavaSdk
+          ./gradlew --no-daemon --console=plain :fineract-client-feign:buildJavaSdk
+      - name: Put back the develop version of the fixed file
+        run: git fetch -q https://github.com/apache/fineract.git develop && git checkout FETCH_HEAD -- fineract-provider/src/main/java/org/apache/fineract/portfolio/group/service/GroupReadPlatformServiceImpl.java && git status --short
+      - name: New test on the old code (expected to fail)
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "*GroupReadPlatformServiceImplTest" -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: Results
+        if: always()
+        run: grep -h -E '<testsuite |<testcase |<failure' fineract-provider/build/test-results/test/*GroupReadPlatformServiceImplTest*.xml || true
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Generate the Java clients (as the upstream setup-and-build action does)
+        run: |
+          ./gradlew --no-daemon --console=plain :fineract-client:buildJavaSdk
+          ./gradlew --no-daemon --console=plain :fineract-client-feign:buildJavaSdk
+      - name: Spotless, Checkstyle, compile, modernizer, rat, spotbugs
+        run: ./gradlew --no-daemon --console=plain --continue :fineract-provider:spotlessCheck :fineract-provider:checkstyleMain :fineract-provider:checkstyleTest :fineract-provider:compileTestJava :fineract-provider:modernizer :fineract-provider:spotbugsMain :fineract-provider:spotbugsTest rat -x buildJavaSdk
+      - name: Order by convention test
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "*OrderByConventionTest" -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: What spotlessApply would change
+        if: failure()
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessApply -x buildJavaSdk && git diff
