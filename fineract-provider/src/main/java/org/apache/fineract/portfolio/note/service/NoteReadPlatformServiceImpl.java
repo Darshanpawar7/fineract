@@ -113,7 +113,8 @@ public class NoteReadPlatformServiceImpl implements NoteReadPlatformService {
         List<Object> paramList = new ArrayList<>(Arrays.asList(resourceId));
         final String conditionSql = getResourceCondition(noteType, paramList);
 
-        final String sql = rm.schema() + " where " + conditionSql + " order by n.created_date DESC";
+        // notes written before created_on_utc existed only have created_date
+        final String sql = rm.schema() + " where " + conditionSql + " order by coalesce(n.created_on_utc, n.created_date) DESC, n.id DESC";
 
         return this.jdbcTemplate.query(sql, rm, paramList.toArray()); // NOSONAR
     }
