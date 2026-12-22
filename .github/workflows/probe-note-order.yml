@@ -1,0 +1,90 @@
+name: probe-note-order
+on:
+  push:
+    branches: [ci-probe-note-order]
+permissions:
+  contents: read
+jobs:
+  fixed:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Note list database test, with the fix
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "org.apache.fineract.portfolio.note.service.NoteReadPlatformServiceDatabaseTest" -PtestDatabaseEngine=${{ matrix.db }} -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk
+      - name: Results
+        if: always()
+        run: grep -h -o '<testsuite [^>]*>' fineract-provider/build/test-results/test/*NoteReadPlatformServiceDatabaseTest.xml || true
+  before-fix:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgresql, mysql, mariadb]
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Put back the code from before the fix
+        run: git checkout HEAD~2 -- fineract-provider/src/main/java/org/apache/fineract/portfolio/note/service/NoteReadPlatformServiceImpl.java && git diff --stat HEAD
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Note list database test, old code (expected to fail)
+        run: |
+          if ./gradlew --no-daemon --console=plain :fineract-provider:test --tests "org.apache.fineract.portfolio.note.service.NoteReadPlatformServiceDatabaseTest" -PtestDatabaseEngine=${{ matrix.db }} -x checkstyleJmh -x checkstyleMain -x checkstyleTest -x spotlessCheck -x spotbugsMain -x spotbugsTest -x javadoc -x javadocJar -x modernizer -x buildJavaSdk; then
+            echo "OLD CODE RESULT: passed on ${{ matrix.db }}"
+          else
+            echo "OLD CODE RESULT: failed on ${{ matrix.db }}"
+          fi
+      - name: Results
+        if: always()
+        run: |
+          grep -h -o '<testsuite [^>]*>' fineract-provider/build/test-results/test/*NoteReadPlatformServiceDatabaseTest.xml || true
+          grep -h -o 'message="[^"]*"' fineract-provider/build/test-results/test/*NoteReadPlatformServiceDatabaseTest.xml | sort | uniq -c | cut -c1-400 || true
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build Avro Java SDK
+        run: ./gradlew --no-daemon --console=plain :fineract-avro-schemas:buildJavaSdk
+      - name: Spotless, Checkstyle, compile with Error Prone, modernizer
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessCheck :fineract-provider:checkstyleMain :fineract-provider:checkstyleTest :fineract-provider:compileTestJava :fineract-provider:modernizer -x buildJavaSdk
+      - name: What spotlessApply would change
+        if: failure()
+        run: ./gradlew --no-daemon --console=plain :fineract-provider:spotlessApply -x buildJavaSdk && git diff
